@@ -1,12 +1,27 @@
 const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:8000";
-const TOKEN = import.meta.env.VITE_API_TOKEN;
+const KEY = "jarvis_token";
 
-export function apiFetch(path, options = {}) {
+// sessionStorage: the session ends when the tab is closed
+export const getToken = () => sessionStorage.getItem(KEY);
+export const setToken = (t) =>
+  t ? sessionStorage.setItem(KEY, t) : sessionStorage.removeItem(KEY);
+
+export async function apiFetch(path, options = {}) {
   const url = /^https?:\/\//.test(path) ? path : `${API_BASE}${path}`;
-  return fetch(url, {
+  const token = getToken();
+  const res = await fetch(url, {
     ...options,
-    headers: { ...(options.headers || {}), Authorization: `Token ${TOKEN}` },
+    headers: {
+      ...(options.headers || {}),
+      ...(token ? { Authorization: `Token ${token}` } : {}),
+    },
   });
+  if (res.status === 401 && token) {
+    // token rejected: drop it and send the user back to the login screen
+    setToken(null);
+    window.dispatchEvent(new Event("jarvis:unauthorized"));
+  }
+  return res;
 }
 
 // JSON helper: api("/api/x/", { method: "POST", body: {...} })
@@ -23,6 +38,31 @@ export async function api(path, { body, ...options } = {}) {
   return res.status === 204 ? null : res.json();
 }
 
+// ------------------------------------------------------------------ auth
+export async function login(username, password) {
+  const data = await api("/api/auth/login/", {
+    method: "POST",
+    body: { username, password },
+  });
+  setToken(data.token);
+  return data; // { token, username }
+}
+
+// Sends one camera frame (JPEG blob) for face verification.
+// Backend answers { authorized: bool, name, confidence, error? }
+export async function verifyFace(imageBlob) {
+  const form = new FormData();
+  form.append("image", imageBlob, "face.jpg");
+  const res = await apiFetch("/api/face/verify/", {
+    method: "POST",
+    body: form,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// ------------------------------------------------------------------ chat
 // Streams newline-delimited JSON events:
 // {type:"tool_start"|"tool_end"|"final"|"error", ...}
 export async function streamAssistant(conversationId, text, onEvent, signal) {

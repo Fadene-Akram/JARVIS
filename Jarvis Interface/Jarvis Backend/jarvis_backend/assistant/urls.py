@@ -1,4 +1,3 @@
-
 from django.urls import path
 
 from .conversations import (
@@ -8,9 +7,12 @@ from .conversations import (
     conversations_list,
     document_detail,
 )
+from .auth_views import face_verify, login_view
 from .views import speech_to_text, text_to_speech
 
 urlpatterns = [
+    path("api/auth/login/", login_view, name="login"),
+    path("api/face/verify/", face_verify, name="face_verify"),
     path("api/speech-to-text/", speech_to_text, name="speech_to_text"),
     path("api/text-to-speech/", text_to_speech, name="text_to_speech"),
     path("api/conversations/", conversations_list, name="conversations"),

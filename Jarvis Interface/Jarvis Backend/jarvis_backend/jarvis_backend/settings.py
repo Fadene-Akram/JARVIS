@@ -95,7 +95,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_CLASSES": [
         "rest_framework.throttling.UserRateThrottle",
     ],
-    "DEFAULT_THROTTLE_RATES": {"user": "60/min"},
+    "DEFAULT_THROTTLE_RATES": {"user": "60/min", "anon": "10/min"},
 }
 
 # --------------------------------------------------------------------- database
@@ -124,7 +124,10 @@ STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --------------------------------------------------------------------- project-specific
-SEARXNG_URL = os.getenv("SEARXNG_URL", "http://localhost:8080")
+SEARXNG_URL = os.getenv("SEARXNG_URL", "http://localhost:8080")  # unused unless you run SearXNG
+
+# Temporary: approve every face scan until real recognition is implemented (see assistant/face_auth.py)
+FACE_AUTH_STUB = os.getenv("FACE_AUTH_STUB", "True").lower() in ("1", "true", "yes")
 
 LOGGING = {
     "version": 1,
