@@ -1,3 +1,4 @@
+
 import logging
 import os
 import re
@@ -10,15 +11,17 @@ from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
-from .agent_setup import get_agent
+from .arabic_tts import is_arabic, synthesize
 
 load_dotenv()
 log = logging.getLogger(__name__)
 
-STT_MODEL = os.getenv("DEEPGRAM_STT_MODEL", "nova-2")
+STT_MODEL = os.getenv("DEEPGRAM_STT_MODEL", "nova-3")  # nova-3 supports Arabic; nova-2 does not
 STT_LANGUAGE = os.getenv("DEEPGRAM_STT_LANGUAGE", "en-US")
+STT_LANGUAGES = {"en-US", "ar", "fr"}  # languages the UI may request
 TTS_MODEL = os.getenv("DEEPGRAM_TTS_MODEL", "aura-asteria-en")
-TTS_MAX_CHARS = 1900  # Deepgram TTS rejects inputs of roughly 2000+ characters
+TTS_MAX_CHARS = 1900
+ARABIC_TTS_MAX_CHARS = 1200  # Orpheus is billed per character and limited per request
 
 
 def deepgram_client() -> DeepgramClient:
@@ -40,16 +43,14 @@ def speech_to_text(request):
     if not data:
         return Response({"error": "Audio file is empty"}, status=400)
 
-    # Browsers send e.g. "audio/webm;codecs=opus"; Deepgram wants the bare type
-    mimetype = (audio.content_type or "audio/webm").split(";")[0]
-    log.info("STT request: %s, %d bytes, %s", audio.name, len(data), mimetype)
+    language = request.data.get("language", STT_LANGUAGE)
+    if language not in STT_LANGUAGES:
+        language = STT_LANGUAGE
 
-    options = PrerecordedOptions(
-        model=STT_MODEL,
-        smart_format=True,
-        punctuate=True,
-        language=STT_LANGUAGE,
-    )
+    mimetype = (audio.content_type or "audio/webm").split(";")[0]
+    log.info("STT request: %d bytes, %s, %s", len(data), mimetype, language)
+
+    options = PrerecordedOptions(model=STT_MODEL, smart_format=True, punctuate=True, language=language)
 
     try:
         response = deepgram_client().listen.prerecorded.v("1").transcribe_file(
@@ -68,7 +69,6 @@ def speech_to_text(request):
 
     if not transcript:
         return Response({"error": "No speech detected in audio"}, status=400)
-
     return Response({"text": transcript, "confidence": confidence})
 
 
@@ -82,16 +82,16 @@ def _ordinal(match):
     return f"{ORDINALS[n - 1]}, " if 1 <= n <= 10 else match.group(0)
 
 
-def clean_text_for_speech(text: str) -> str:
+def clean_text_for_speech(text: str, ordinals: bool = True) -> str:
     """Strip markdown so the text sounds natural when spoken."""
-    text = re.sub(r"```.*?```", " ", text, flags=re.S)       # code blocks
-    text = re.sub(r"`([^`]*)`", r"\1", text)                  # inline code
-    text = re.sub(r"(?m)^\s*#+\s*", "", text)                 # headings
-    text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)              # bold
-    text = text.replace("*", "")                              # stray asterisks
-    text = re.sub(r"(?m)^\s*[-•]\s+", "", text)               # bullet markers
-    # Only line-leading "1. " style markers, so "3.14" and "11." are untouched
-    text = re.sub(r"(?m)^\s*(\d+)\.\s+", _ordinal, text)
+    text = re.sub(r"```.*?```", " ", text, flags=re.S)
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = re.sub(r"(?m)^\s*#+\s*", "", text)
+    text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
+    text = text.replace("*", "")
+    text = re.sub(r"(?m)^\s*[-•]\s+", "", text)
+    if ordinals:  # English "First, Second, ..." only
+        text = re.sub(r"(?m)^\s*(\d+)\.\s+", _ordinal, text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -99,7 +99,7 @@ def _truncate(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     cut = text[:limit]
-    end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
+    end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "), cut.rfind("؟ "))
     return cut[: end + 1] if end > limit // 2 else cut
 
 
@@ -109,40 +109,31 @@ def text_to_speech(request):
     if not isinstance(text, str) or not text.strip():
         return Response({"error": "No text provided"}, status=400)
 
-    cleaned = _truncate(clean_text_for_speech(text), TTS_MAX_CHARS)
+    arabic = is_arabic(text)
+    cleaned = clean_text_for_speech(text, ordinals=not arabic)
     if not cleaned:
         return Response({"error": "Nothing to speak"}, status=400)
 
+    if arabic:  # Arabic voice (Groq Orpheus)
+        try:
+            audio = synthesize(_truncate(cleaned, ARABIC_TTS_MAX_CHARS))
+            return HttpResponse(audio, content_type="audio/wav")
+        except Exception:
+            log.exception("Arabic TTS failed")
+            return Response({"error": "Text-to-speech failed"}, status=500)
+
+    cleaned = _truncate(cleaned, TTS_MAX_CHARS)  # English voice (Deepgram Aura)
     audio_path = None
     try:
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             audio_path = tmp.name
-
         options = SpeakOptions(model=TTS_MODEL, encoding="linear16", container="wav")
         deepgram_client().speak.v("1").save(audio_path, {"text": cleaned}, options)
-
         with open(audio_path, "rb") as f:
-            audio_data = f.read()
-
-        return HttpResponse(audio_data, content_type="audio/wav")
+            return HttpResponse(f.read(), content_type="audio/wav")
     except Exception:
         log.exception("Deepgram TTS failed")
         return Response({"error": "Text-to-speech failed"}, status=500)
     finally:
         if audio_path and os.path.exists(audio_path):
             os.unlink(audio_path)
-
-
-# --------------------------------------------------------------------- assistant
-@api_view(["POST"])
-def assistant(request):
-    text = request.data.get("text", "")
-    if not isinstance(text, str) or not text.strip():
-        return Response({"error": "No text provided"}, status=400)
-
-    try:
-        reply = get_agent().invoke(text.strip())
-        return Response({"response": reply})
-    except Exception:
-        log.exception("Assistant failed")
-        return Response({"error": "The assistant hit an error"}, status=500)

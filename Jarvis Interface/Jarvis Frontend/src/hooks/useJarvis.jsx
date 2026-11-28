@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { apiFetch, streamAssistant } from "../apis";
+import { api, apiFetch, streamAssistant } from "../apis";
 
 const uid = () => crypto.randomUUID();
 const isAbort = (e) => e?.name === "AbortError";
+const fromServer = (m) => ({
+  ...m,
+  tools: m.tools ?? [],
+  timestamp: new Date(m.timestamp),
+});
 
 export function useJarvis() {
-  const [messages, setMessages] = useState([
-    {
-      id: "welcome",
-      type: "assistant",
-      content: "System online. Ready to assist you, sir.",
-      tools: [],
-      timestamp: new Date(),
-    },
-  ]);
+  const [messages, setMessages] = useState([]);
+  const [conversations, setConversations] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const [documents, setDocuments] = useState([]);
+  const [docState, setDocState] = useState({ uploading: false, error: "" });
+  const [language, setLanguage] = useState("en-US"); // speech recognition language
   // idle | listening | transcribing | thinking | speaking
   const [phase, setPhase] = useState("idle");
   const [muted, setMuted] = useState(false);
@@ -21,6 +23,8 @@ export function useJarvis() {
   const [activeTools, setActiveTools] = useState({}); // call id -> tool name
 
   const mutedRef = useRef(false);
+  const activeIdRef = useRef(null);
+  const started = useRef(false);
   const audioEl = useRef(null);
   const ttsUrl = useRef(null);
   const abortRef = useRef(null);
@@ -87,6 +91,112 @@ export function useJarvis() {
     [],
   );
 
+  // ---------------------------------------------------------- conversations
+  const cancelRecording = () => {
+    if (recorder.current?.state === "recording") {
+      recorder.current.onstop = null; // discard, do not transcribe
+      recorder.current.stop();
+    }
+    cleanupMic();
+  };
+
+  const refreshConversations = async () => {
+    try {
+      setConversations(await api("/api/conversations/"));
+    } catch (e) {
+      console.error("Could not load conversations:", e);
+    }
+  };
+
+  const openConversation = async (id) => {
+    cancelRecording();
+    beginRequest(); // cancel anything still running for the previous conversation
+    setPhase("idle");
+    activeIdRef.current = id;
+    setActiveId(id);
+    setMessages([]);
+    setDocuments([]);
+    setDocState({ uploading: false, error: "" });
+    try {
+      const d = await api(`/api/conversations/${id}/`);
+      if (activeIdRef.current !== id) return; // user already switched again
+      setMessages(d.messages.map(fromServer));
+      setDocuments(d.documents);
+    } catch (e) {
+      console.error("Could not open conversation:", e);
+    }
+  };
+
+  const newConversation = async () => {
+    const c = await api("/api/conversations/", { method: "POST", body: {} });
+    setConversations((p) => [c, ...p]);
+    await openConversation(c.id);
+  };
+
+  const deleteConversation = async (id) => {
+    await api(`/api/conversations/${id}/`, { method: "DELETE" });
+    const rest = conversations.filter((c) => c.id !== id);
+    setConversations(rest);
+    if (id === activeIdRef.current) {
+      if (rest.length) await openConversation(rest[0].id);
+      else await newConversation();
+    }
+  };
+
+  const renameConversation = async (id, title) => {
+    await api(`/api/conversations/${id}/`, {
+      method: "PATCH",
+      body: { title },
+    });
+    setConversations((p) => p.map((c) => (c.id === id ? { ...c, title } : c)));
+  };
+
+  useEffect(() => {
+    if (started.current) return; // React StrictMode runs effects twice in dev
+    started.current = true;
+    (async () => {
+      try {
+        const list = await api("/api/conversations/");
+        setConversations(list);
+        if (list.length) await openConversation(list[0].id);
+        else await newConversation();
+      } catch (e) {
+        console.error("Init failed:", e);
+      }
+    })();
+  }, []);
+
+  // --------------------------------------------------------------- documents
+  const uploadDocument = async (file, scope) => {
+    const id = activeIdRef.current;
+    if (!id) return;
+    setDocState({ uploading: true, error: "" });
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("scope", scope);
+      const res = await apiFetch(`/api/conversations/${id}/documents/`, {
+        method: "POST",
+        body: form,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (activeIdRef.current === id) setDocuments((p) => [...p, data]);
+      setDocState({ uploading: false, error: "" });
+    } catch (e) {
+      setDocState({ uploading: false, error: e.message });
+    }
+  };
+
+  const deleteDocument = async (docId) => {
+    try {
+      await api(`/api/documents/${docId}/`, { method: "DELETE" });
+      setDocuments((p) => p.filter((d) => d.id !== docId));
+    } catch (e) {
+      setDocState({ uploading: false, error: e.message });
+    }
+  };
+
   // ------------------------------------------------------------------- TTS
   const speak = async (text, id, signal) => {
     setPhase("speaking");
@@ -117,7 +227,7 @@ export function useJarvis() {
   };
 
   // ------------------------------------------------------------- assistant
-  const runAssistant = async (text, id, signal) => {
+  const runAssistant = async (text, id, signal, convId) => {
     const msgId = uid();
     setMessages((p) => [
       ...p,
@@ -139,6 +249,7 @@ export function useJarvis() {
 
     try {
       await streamAssistant(
+        convId,
         text,
         (ev) => {
           if (stale()) return;
@@ -178,6 +289,7 @@ export function useJarvis() {
       final = final || "I'm afraid I don't know, sir.";
       patch(msgId, (m) => ({ ...m, content: final, pending: false }));
       setActiveTools({});
+      refreshConversations(); // the title may have changed
 
       if (mutedRef.current) setPhase("idle");
       else await speak(final, id, signal);
@@ -195,10 +307,13 @@ export function useJarvis() {
   };
 
   const handleAudio = async (blob) => {
+    const convId = activeIdRef.current;
+    if (!convId) return;
     const { id, signal } = beginRequest();
     setPhase("transcribing");
     try {
       const form = new FormData();
+      form.append("language", language);
       form.append(
         "audio",
         blob,
@@ -219,7 +334,7 @@ export function useJarvis() {
       if (id !== reqId.current) return;
 
       addMessage("user", text);
-      await runAssistant(text, id, signal);
+      await runAssistant(text, id, signal, convId);
     } catch (e) {
       if (isAbort(e)) return;
       console.error("STT error:", e);
@@ -233,10 +348,11 @@ export function useJarvis() {
 
   const sendText = async (text) => {
     const clean = text.trim();
-    if (!clean) return;
+    const convId = activeIdRef.current;
+    if (!clean || !convId) return;
     const { id, signal } = beginRequest();
     addMessage("user", clean);
-    await runAssistant(clean, id, signal);
+    await runAssistant(clean, id, signal, convId);
   };
 
   // ------------------------------------------------------------- microphone
@@ -335,8 +451,20 @@ export function useJarvis() {
     muted,
     level,
     activeTools,
+    conversations,
+    activeId,
+    documents,
+    docState,
+    language,
+    setLanguage,
     toggleMic,
     toggleMute,
     sendText,
+    openConversation,
+    newConversation,
+    deleteConversation,
+    renameConversation,
+    uploadDocument,
+    deleteDocument,
   };
 }

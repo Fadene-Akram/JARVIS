@@ -1,4 +1,3 @@
-# yourapp/management/commands/google_login.py
 from django.core.management.base import BaseCommand
 from google_auth_oauthlib.flow import InstalledAppFlow
 from ...tools.google_auth import SCOPES, CLIENT, TOKEN

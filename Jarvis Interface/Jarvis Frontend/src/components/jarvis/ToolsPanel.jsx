@@ -18,32 +18,23 @@ export default function ToolsPanel({ activeTools, messages }) {
   }, [messages]);
 
   return (
-    <div className="hud-scroll flex gap-3 overflow-x-auto lg:flex-col lg:overflow-visible">
-      <p className="hidden px-1 font-hud text-[10px] font-bold tracking-[0.25em] text-cyan-500 lg:block">
-        SUBSYSTEMS
-      </p>
+    <div className="hud-scroll flex shrink-0 gap-2 overflow-x-auto md:grid md:grid-cols-5">
       {GROUPS.map(({ key, label, desc, Icon }) => {
         const active = running.has(key);
         return (
           <div
             key={key}
-            className={`flex min-w-[11rem] flex-col gap-1.5 rounded-xl border p-3 backdrop-blur transition-all duration-300 lg:min-w-0 ${
+            className={`flex min-w-[9.5rem] flex-col gap-1 rounded-xl border p-2.5 backdrop-blur transition-all duration-300 md:min-w-0 ${
               active
                 ? "border-amber-400 bg-amber-400/10 shadow-[0_0_25px_rgba(251,191,36,0.4)]"
                 : "border-cyan-500/25 bg-cyan-950/30"
             }`}
           >
-            <div className="flex items-center gap-2.5">
-              <div
-                className={`rounded-lg p-1.5 ${
-                  active
-                    ? "bg-amber-400/20 text-amber-300"
-                    : "bg-cyan-500/10 text-cyan-300"
-                }`}
-              >
-                <Icon className={`h-4 w-4 ${active ? "animate-pulse" : ""}`} />
-              </div>
-              <p className="flex-1 truncate font-hud text-xs font-bold tracking-wider">
+            <div className="flex items-center gap-2">
+              <Icon
+                className={`h-4 w-4 shrink-0 ${active ? "animate-pulse text-amber-300" : "text-cyan-300"}`}
+              />
+              <p className="flex-1 truncate font-hud text-[11px] font-bold tracking-wider">
                 {label}
               </p>
               <span className="relative flex h-2 w-2">
@@ -51,19 +42,17 @@ export default function ToolsPanel({ activeTools, messages }) {
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
                 )}
                 <span
-                  className={`relative inline-flex h-2 w-2 rounded-full ${
-                    active ? "bg-amber-400" : "bg-emerald-400"
-                  }`}
+                  className={`relative inline-flex h-2 w-2 rounded-full ${active ? "bg-amber-400" : "bg-emerald-400"}`}
                 />
               </span>
             </div>
-            <div className="flex items-center justify-between pl-0.5 text-xs">
+            <div className="flex items-center justify-between text-[11px]">
               <span className={active ? "text-amber-300" : "text-cyan-500"}>
                 {active ? "Running…" : desc}
               </span>
               {counts[key] > 0 && (
                 <span className="tabular-nums text-cyan-400/60">
-                  {counts[key]} used
+                  {counts[key]}×
                 </span>
               )}
             </div>

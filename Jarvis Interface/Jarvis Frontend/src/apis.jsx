@@ -9,10 +9,24 @@ export function apiFetch(path, options = {}) {
   });
 }
 
-// Calls /api/assistant/stream/ and invokes onEvent for every JSON line:
+// JSON helper: api("/api/x/", { method: "POST", body: {...} })
+export async function api(path, { body, ...options } = {}) {
+  const res = await apiFetch(path, {
+    ...options,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+// Streams newline-delimited JSON events:
 // {type:"tool_start"|"tool_end"|"final"|"error", ...}
-export async function streamAssistant(text, onEvent, signal) {
-  const res = await apiFetch("/api/assistant/stream/", {
+export async function streamAssistant(conversationId, text, onEvent, signal) {
+  const res = await apiFetch(`/api/conversations/${conversationId}/stream/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text }),

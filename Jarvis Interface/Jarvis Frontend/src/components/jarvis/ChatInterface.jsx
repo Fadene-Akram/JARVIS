@@ -97,6 +97,16 @@ export default function ChatInterface({ messages }) {
 
   return (
     <div className="hud-scroll flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5 select-text">
+      {messages.length === 0 && (
+        <div className="m-auto text-center">
+          <p className="font-hud text-sm tracking-widest text-cyan-400">
+            SYSTEM ONLINE
+          </p>
+          <p className="mt-1 text-sm text-cyan-600">
+            Ready to assist you, sir.
+          </p>
+        </div>
+      )}
       <AnimatePresence initial={false}>
         {messages.map((m) => {
           const user = m.type === "user";
@@ -123,7 +133,10 @@ export default function ChatInterface({ messages }) {
                 {m.pending && !m.content ? (
                   tools.length === 0 && <Dots />
                 ) : (
-                  <div className="text-[15px] leading-relaxed text-cyan-50 [&_code]:rounded [&_code]:bg-cyan-950 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_ul]:list-disc [&_ul]:pl-5 [&_li]:my-0.5">
+                  <div
+                    dir="auto"
+                    className="text-[15px] leading-relaxed text-cyan-50 [&_code]:rounded [&_code]:bg-cyan-950 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_ul]:list-disc [&_ul]:pl-5 [&_li]:my-0.5"
+                  >
                     {user ? (
                       <p>{m.content}</p>
                     ) : (
