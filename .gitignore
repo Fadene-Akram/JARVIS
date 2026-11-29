@@ -1,3 +1,4 @@
+
 # =====================================================
 # Secrets and credentials (never commit these)
 # =====================================================
@@ -56,6 +57,9 @@ media/
 # ChromaDB knowledge base (local, can be rebuilt)
 kb_db/
 
+# Face recognition models (downloaded automatically)
+**/face_models/
+
 # Local test audio
 *.wav
 *.webm
@@ -92,5 +96,4 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 desktop.ini
-# Ignore Jarvis backend virtual environment
-/Jarvis Interface/Jarvis Backend/jarvis_backend/.venv/
+
